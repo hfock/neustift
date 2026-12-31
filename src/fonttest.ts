@@ -8,19 +8,27 @@ import "./site";
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const PX = 120 / 1000; // Schriftgrad 120 px bei 1000 Einheiten je Geviert: Engine-SVG im selben Maßstab
 
+let webfont = "", warnings: string[] = [];
+const showStatus = () => ($("status").textContent = [webfont, ...warnings].filter(Boolean).join(" · "));
+
 function update() {
   const text = $<HTMLInputElement>("text").value;
   $("font").textContent = text;
   $("font").classList.toggle("dlig", $<HTMLInputElement>("dlig").checked);
-  const v = layoutLine(text, { style: FLAECHE_1902, interlock: 0.5, targetWidth: null, pins: { letters: {}, joins: {} } }).variants[0];
+  const res = layoutLine(text, { style: FLAECHE_1902, interlock: 0.5, targetWidth: null, pins: { letters: {}, joins: {} } }), v = res.variants[0];
+  warnings = res.warnings;
+  showStatus();
   $("engine").innerHTML = v ? svgString(v, FLAECHE_1902, { ink: "#1d1a17", paper: null }) : "";
   const svg = $("engine").querySelector("svg");
   if (svg) for (const k of ["width", "height"]) svg.setAttribute(k, String(Number(svg.getAttribute(k)) * PX));
 }
 
 // die Webfont kommt aus src/site.css (@font-face); leer geladen heißt: Datei fehlt oder ist kaputt
-const missing = () => ($("status").textContent = "Webfont nicht geladen – erst „bun run font“ ausführen");
-document.fonts.load('120px "Neustift"').then((f) => (f.length ? ($("status").textContent = "") : missing()), missing);
+const missing = () => {
+  webfont = "Webfont nicht geladen – erst „bun run font“ ausführen";
+  showStatus();
+};
+document.fonts.load('120px "Neustift"').then((f) => f.length || missing(), missing);
 // Zeichensatz: jedes Zeichen aus GLYPHS in der Webfont, nach Art gruppiert
 const GROUPS: [string, RegExp][] = [["Versalien", /\p{Lu}/u], ["Kleinbuchstaben", /\p{Ll}/u], ["Ziffern", /\p{Nd}/u], ["Zeichen", /./u]];
 const sets = GROUPS.map((): string[] => []);
