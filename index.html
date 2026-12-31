@@ -86,6 +86,10 @@
         .toolbar { margin: 0 var(--gutter); }
         .work { background: var(--paper); padding: 8px var(--gutter); border-bottom: 1px solid var(--ink); }
         .intro { padding-top: 20px; padding-bottom: 14px; }
+        /* Meldung über die volle Breite, höchstens zweieinhalb Zeilen: die angeschnittene zeigt, dass man weiterschieben kann */
+        .work-bar { flex-wrap: wrap; justify-content: flex-end; gap: 0 8px; }
+        #status { flex: 0 0 100%; min-height: 0; max-height: 3.5em; overflow-y: auto; font-size: 13px; line-height: 1.4; }
+        #status:not(:empty) { margin-bottom: 4px; }
         .hint { display: none; } /* Tastenkürzel: am Telefon ohne Tastatur */
         aside { border-left: 0; padding: 4px var(--gutter) 32px; }
       }
@@ -94,6 +98,7 @@
         html { scroll-padding-top: calc(34vh + 80px); }
         .work { position: sticky; top: 0; z-index: 2; }
         #preview svg { max-height: 34vh; }
+        .work:has(#status:not(:empty)) #preview svg { max-height: calc(34vh - 50px); } /* Platz der Meldung: der Block wird nicht höher */
       }
     </style>
   </head>

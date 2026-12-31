@@ -133,6 +133,7 @@ function update() {
   state.variant = Math.max(0, Math.min(state.variant, variants.length - 1));
   layout = variants[state.variant] ?? null;
   $("status").textContent = layout ? res.warnings.join(" · ") : "Bitte Text eingeben.";
+  $("status").tabIndex = $("status").scrollHeight > $("status").clientHeight + 1 ? 0 : -1; // lange Meldung am Handy: mit Tastatur schiebbar
   for (const id of ["exportPng", "exportSvg"]) $(id).disabled = !layout;
   $("target").max = String(Math.max(8000, 600 * [...state.text].length)); // ~600 Einheiten je Zeichen reichen für jede Breite
   renderVariants();
@@ -455,6 +456,12 @@ const undo = () => (flush(), restore(past, future));
 const redo = () => (flush(), restore(future, past));
 $("undo").addEventListener("click", undo);
 $("redo").addEventListener("click", redo);
+
+// WebKit: Die Scroll-Verankerung nimmt das Scrollen zum fokussierten Feld zurück, es bliebe unter dem angehefteten Schriftzug.
+// Nur beim Weiterspringen mit Tab aus: beim Regeln hält sie den Regler an seiner Stelle, wenn der Schriftzug höher wird
+const anchor = (on: boolean) => (document.documentElement.style.overflowAnchor = on ? "" : "none");
+window.addEventListener("keydown", (e) => anchor(e.key !== "Tab"), true);
+window.addEventListener("pointerdown", () => anchor(true), true);
 
 window.addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
