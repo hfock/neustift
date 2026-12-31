@@ -2,6 +2,7 @@
   "name": "DIE FLÄCHE",
   "text": "DIE FLÄCHE",
   "style": "flaeche-1902",
+  "styleValues": { "wordGap": 138 },
   "controls": { "targetWidth": null, "interlock": 0.5 },
   "variant": 0,
   "pins": { "letters": {}, "joins": {} },

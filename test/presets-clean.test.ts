@@ -71,3 +71,8 @@ test("gespeicherter alter Wortabstand 136 wird zum neuen Standard", () => {
   expect(cleanState(old, KNOWN)!.style.wordGap).toBe(FLAECHE_1902.wordGap);
   expect(cleanState({ ...valid, style: { ...valid.style, wordGap: 300 } }, KNOWN)!.style.wordGap).toBe(300);
 });
+
+test("Wortabstand der Vorlage DIE FLÄCHE übersteht das Neuladen", () => {
+  const { wordGap } = dieFlaeche.styleValues;
+  expect(cleanState({ ...valid, style: { ...valid.style, wordGap } }, KNOWN)!.style.wordGap).toBe(wordGap); // 136 würde umgestellt
+});

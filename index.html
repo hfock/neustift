@@ -52,12 +52,15 @@
       #variants { display: inline-flex; flex-wrap: wrap; gap: 4px; min-height: 34px; }
       #variants button { min-width: 36px; padding: 4px 8px; }
       #variants button.on { background: var(--ink); color: var(--paper); }
-      .canvas { overflow: auto; border: 1px solid var(--line); background: var(--paper-2); }
+      .canvas { min-height: 88px; overflow: auto; border: 1px solid var(--line); background: var(--paper-2); }
       #preview svg { display: block; width: 100%; height: auto; max-height: 62vh; }
       #preview [data-i] { cursor: pointer; }
+      #preview:has(.handle) { touch-action: none; } /* Ziehen mit dem Finger; ohne gewählten Buchstaben scrollt die Seite */
       .handle { fill: #fff; stroke: var(--gold-ink); stroke-width: 2px; vector-effect: non-scaling-stroke; cursor: grab; }
+      .grip { fill: transparent; stroke: none; cursor: grab; } /* größere Trefffläche unter dem sichtbaren Griff */
       .hint { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
-      #status { margin-top: 6px; }
+      .work-bar { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; }
+      #status { flex: 1; min-width: 0; }
 
       aside { grid-area: aside; background: var(--paper-2); border-left: 1px solid var(--line); padding: 8px 20px 32px; }
       .group { display: flex; flex-direction: column; gap: 12px; padding: 16px 0 18px; border-bottom: 1px solid var(--line); }
@@ -73,16 +76,24 @@
       details > label + label { margin-top: 10px; }
       .colors { display: flex; gap: 20px; }
       .colors label { flex-direction: row; align-items: center; gap: 8px; color: var(--ink); }
-      #letter { display: none; }
-      #letter.on { display: flex; }
-      #letterName { font-size: 15px; }
+      #letterFields { display: flex; flex-direction: column; gap: 12px; }
+      #letter [hidden] { display: none; }
       #letter select { width: 100%; }
 
       @media (max-width: 820px) {
-        main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "intro" "stage" "aside"; grid-template-rows: auto; min-height: 0; }
+        main { display: block; min-height: 0; }
+        #stage { display: contents; } /* .work haftet so über die ganze Seite, nicht nur im Abschnitt */
+        .toolbar { margin: 0 var(--gutter); }
+        .work { background: var(--paper); padding: 8px var(--gutter); border-bottom: 1px solid var(--ink); }
         .intro { padding-top: 20px; padding-bottom: 14px; }
         .hint { display: none; } /* Tastenkürzel: am Telefon ohne Tastatur */
-        aside { border-left: 0; border-top: 1px solid var(--ink); padding: 4px var(--gutter) 32px; }
+        aside { border-left: 0; padding: 4px var(--gutter) 32px; }
+      }
+      /* Schriftzug bleibt beim Regeln und Exportieren im Bild; auf niedrigen Fenstern nähme er zu viel Platz */
+      @media (max-width: 820px) and (min-height: 500px) {
+        html { scroll-padding-top: calc(34vh + 80px); }
+        .work { position: sticky; top: 0; z-index: 2; }
+        #preview svg { max-height: 34vh; }
       }
     </style>
   </head>
@@ -99,18 +110,34 @@
     <main>
       <div class="intro">
         <h1>Werkstatt</h1>
-        <p class="lead">Text eingeben, die Engine verschränkt die Buchstaben. Einen Buchstaben anklicken, um ihn an den Griffen zu formen.</p>
+        <p class="lead">Text eingeben, die Engine verschränkt die Buchstaben. Einen Buchstaben antippen, um ihn an den Griffen zu formen.</p>
       </div>
       <section id="stage" aria-label="Vorschau">
         <div class="toolbar">
           <label class="field"><span class="eyebrow">Text</span><textarea id="text" rows="2" aria-label="Text" spellcheck="false"></textarea></label>
-          <div class="variants-box"><span class="eyebrow">Varianten</span><span id="variants"></span></div>
+          <div class="variants-box"><span class="eyebrow">Varianten</span><span id="variants" role="group" aria-label="Varianten"></span></div>
         </div>
-        <div class="canvas"><div id="preview"></div></div>
-        <div id="status" class="status" role="status"></div>
+        <div class="work">
+          <div class="canvas"><div id="preview"></div></div>
+          <div class="work-bar">
+            <div id="status" class="status" role="status"></div>
+            <button id="undo" disabled>Rückgängig</button>
+            <button id="redo" disabled>Wiederholen</button>
+          </div>
+        </div>
         <p class="hint">Rückgängig mit ⌘Z / Strg+Z, wiederholen mit ⇧⌘Z / Strg+⇧+Z. Pfeiltasten wechseln die Variante.</p>
       </section>
       <aside aria-label="Einstellungen">
+        <section id="letter" class="group">
+          <h2>Buchstabe</h2>
+          <select id="letterPick" aria-label="Buchstabe wählen"></select>
+          <div id="letterFields" hidden>
+            <label>Verbindung links <select id="joinLeft"></select></label>
+            <label>Verbindung rechts <select id="joinRight"></select></label>
+            <label class="row"><input id="barRight" type="checkbox" /> Balken nach rechts verbinden</label>
+            <button id="resetLetter">Buchstabe zurücksetzen</button>
+          </div>
+        </section>
         <section class="group">
           <h2>Vorlagen</h2>
           <select id="preset" aria-label="Vorlagen"></select>
@@ -133,13 +160,6 @@
             <label>Balken unten <input id="barLow" type="range" min="60" max="280" step="2" /></label>
             <label>Wortabstand <input id="wordGap" type="range" min="40" max="400" step="2" /></label>
           </details>
-        </section>
-        <section id="letter" class="group">
-          <strong id="letterName"></strong>
-          <label>Verbindung links <select id="joinLeft"></select></label>
-          <label>Verbindung rechts <select id="joinRight"></select></label>
-          <label class="row"><input id="barRight" type="checkbox" /> Balken nach rechts verbinden</label>
-          <button id="resetLetter">Zurücksetzen</button>
         </section>
         <section class="group">
           <h2>Farben &amp; Original</h2>

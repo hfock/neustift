@@ -27,6 +27,9 @@ const LABEL: Record<string, string> = {
   tail: "Unterlänge unter den Nachbarn",
 };
 
+/** Regler zum Buchstaben: dieselben Werte wie die Griffe im Schriftzug, auch ohne Ziehen erreichbar. */
+const PARAMS: [HandleKind, string][] = [["h", "Höhe"], ["w", "Breite"], ["bar", "Balken (oben ↔ unten)"], ["foot", "Fuß"], ["top", "Oberer Arm"]];
+
 /** Seitenverhältnis-Regler: Stufen Breite : Höhe, null = frei. */
 const ASPECTS = [null, 3, 2, 1.5, 1, 2 / 3, 0.5], ASPECT_NAMES = ["frei", "3:1", "2:1", "3:2", "1:1", "2:3", "1:2"];
 /** Stufe zum Wert; Werte aus bearbeiteten Vorlagen ohne eigene Stufe landen auf der nächsten. */
@@ -48,8 +51,9 @@ function load<T>(key: string, fallback: T): T {
 function save(key: string, value: unknown) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
-    /* Browser-Speicher gesperrt: App läuft ohne Speichern */
+    return false; // Browser-Speicher gesperrt: App läuft ohne Speichern
   }
 }
 
@@ -84,11 +88,21 @@ let stable = JSON.stringify(state);
 const past: string[] = [], future: string[] = [];
 function commit() {
   const now = JSON.stringify(state);
-  if (now === stable) return;
-  past.push(stable);
-  if (past.length > 100) past.shift();
-  future.length = 0;
-  stable = now;
+  if (now !== stable) {
+    past.push(stable);
+    if (past.length > 100) past.shift();
+    future.length = 0;
+    stable = now;
+  }
+  renderHistory();
+}
+function renderHistory() {
+  const undo = $("undo"), redo = $("redo"), had = document.activeElement;
+  undo.disabled = !past.length;
+  redo.disabled = !future.length;
+  // gesperrte Taste verlöre den Fokus: an die andere weitergeben
+  if (had === undo && undo.disabled) redo.focus();
+  if (had === redo && redo.disabled) undo.focus();
 }
 function restore(from: string[], to: string[]) {
   const v = from.pop();
@@ -98,6 +112,7 @@ function restore(from: string[], to: string[]) {
   stable = v;
   update();
   syncControls();
+  renderHistory();
 }
 
 // Neu setzen erst nach einer Tipp-Pause: lange Blöcke brauchen bis ~2 s je Durchlauf.
@@ -117,7 +132,8 @@ function update() {
   variants = res.variants;
   state.variant = Math.max(0, Math.min(state.variant, variants.length - 1));
   layout = variants[state.variant] ?? null;
-  $("status").textContent = res.warnings.join(" · ");
+  $("status").textContent = layout ? res.warnings.join(" · ") : "Bitte Text eingeben.";
+  for (const id of ["exportPng", "exportSvg"]) $(id).disabled = !layout;
   $("target").max = String(Math.max(8000, 600 * [...state.text].length)); // ~600 Einheiten je Zeichen reichen für jede Breite
   renderVariants();
   renderPreview();
@@ -143,20 +159,25 @@ function renderPreview() {
     pinnedJoins: Object.keys(state.pins.joins).map(Number),
     overlay,
   });
+  const svg = box.querySelector("svg")!; // nur in der Vorschau, der Export bleibt ohne
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", state.text);
   const g = layout.glyphs.find((q) => q.index === state.selected);
   const ink = box.querySelector("#ink") as SVGGraphicsElement;
   if (!g) return;
   const layer = document.createElementNS(SVGNS, "g"); // oberste Ebene, damit Nachbar-Klickflächen die Griffe nicht verdecken
   layer.setAttribute("transform", `translate(${g.x} ${g.y ?? 0})`);
   ink.appendChild(layer);
-  const size = 14 / (ink.getScreenCTM()?.a || 1); // 14 px, egal wie stark die Vorschau verkleinert ist
-  for (const h of handles(g)) {
-    const r = document.createElementNS(SVGNS, "rect");
-    for (const [k, v] of Object.entries({ class: "handle", x: h.x - size / 2, y: h.y - size / 2, width: size, height: size }))
-      r.setAttribute(k, String(v));
-    r.addEventListener("pointerdown", (e) => drag(e, g, h.kind));
-    layer.appendChild(r);
-  }
+  const px = 1 / (ink.getScreenCTM()?.a || 1); // Größe am Bildschirm, egal wie stark die Vorschau verkleinert ist
+  // erst alle unsichtbaren Treffflächen, dann die sichtbaren Griffe: die haben bei Überschneidung Vorrang
+  for (const [cls, size] of [["grip", 24 * px], ["handle", 14 * px]] as const)
+    for (const h of handles(g)) {
+      const r = document.createElementNS(SVGNS, "rect");
+      for (const [k, v] of Object.entries({ class: cls, x: h.x - size / 2, y: h.y - size / 2, width: size, height: size }))
+        r.setAttribute(k, String(v));
+      r.addEventListener("pointerdown", (e) => drag(e, g, h.kind));
+      layer.appendChild(r);
+    }
 }
 
 /** Griffe in Buchstabenkoordinaten: Höhe, Breite, Balken, Fuß, oberer Arm. */
@@ -224,10 +245,21 @@ function drag(e: PointerEvent, start: Placed, kind: HandleKind) {
 }
 
 function renderLetter() {
-  const g = layout?.glyphs.find((q) => q.index === state.selected);
-  $("letter").classList.toggle("on", !!g);
+  const glyphs = layout?.glyphs ?? [], g = glyphs.find((q) => q.index === state.selected);
+  const pick = $<HTMLSelectElement>("letterPick"), options = [new Option("keiner", ""), ...glyphs.map((q, k) => new Option(`${k + 1} · ${q.char}`, String(q.index)))];
+  const list = (os: Iterable<HTMLOptionElement>) => [...os].map((o) => `${o.value} ${o.text}`).join("\n");
+  if (list(options) !== list(pick.options)) pick.replaceChildren(...options); // nur bei neuem Text, sonst schlösse sich die offene Liste
+  pick.value = g ? String(g.index) : "";
+  $("letterFields").hidden = !g;
   if (!g || !layout) return;
-  $("letterName").textContent = `Buchstabe „${g.char}“`;
+  for (const [k] of PARAMS) {
+    const input = $(`param-${k}`), range = g.inst.def.params[k];
+    input.parentElement!.hidden = !range;
+    if (!range) continue;
+    input.min = String(range.min);
+    input.max = String(range.max);
+    input.value = String(g.inst.p[k]);
+  }
   joinSelect($<HTMLSelectElement>("joinLeft"), g.index - 1);
   joinSelect($<HTMLSelectElement>("joinRight"), g.index);
   $("barRight").checked = !!(state.pins.joins[g.index]?.bar ?? layout.joins[g.index]?.bar);
@@ -262,11 +294,13 @@ function joinSelect(sel: HTMLSelectElement, boundary: number) {
 }
 
 function renderVariants() {
+  const focused = $("variants").contains(document.activeElement);
   $("variants").replaceChildren(
     ...variants.map((_, k) => {
       const b = document.createElement("button");
       b.textContent = String(k + 1);
       b.className = k === state.variant ? "on" : "";
+      b.setAttribute("aria-pressed", String(k === state.variant));
       b.onclick = () => {
         flush(); // Variante gehört zum neuen Text
         state.variant = k;
@@ -276,12 +310,18 @@ function renderVariants() {
       return b;
     }),
   );
+  if (focused) $("variants").querySelector<HTMLElement>(".on")?.focus();
+}
+
+function renderAspect() {
+  $("aspectName").textContent = aspectName(state.aspect);
+  $("aspect").setAttribute("aria-valuetext", aspectName(state.aspect));
 }
 
 function syncControls() {
   if ($("text").value !== state.text) $("text").value = state.text; // gleicher Text: Schreibmarke bleibt, wo sie ist
   $("aspect").value = String(aspectStop(state.aspect));
-  $("aspectName").textContent = aspectName(state.aspect);
+  renderAspect();
   $("interlock").value = String(state.interlock);
   $("targetFree").checked = state.target === null;
   $("target").disabled = state.target === null;
@@ -299,28 +339,54 @@ function syncControls() {
 
 $("preview").addEventListener("click", (e) => {
   if (typing) return flush(); // Klick traf den alten Text: erst neu setzen, dann wählen
-  if ((e.target as Element).closest(".handle")) return; // Griff: Auswahl bleibt
+  if ((e.target as Element).closest(".handle, .grip")) return; // Griff: Auswahl bleibt
   const hit = (e.target as Element).closest("[data-i]");
-  state.selected = hit ? Number(hit.getAttribute("data-i")) : null;
+  select(hit ? Number(hit.getAttribute("data-i")) : null);
+});
+function select(i: number | null) {
+  state.selected = i;
   renderPreview();
   renderLetter();
   save(KEY, state);
+}
+$("letterPick").addEventListener("change", () => {
+  if (typing) return flush(); // Liste gehört zum alten Text
+  const v = $("letterPick").value;
+  select(v === "" ? null : Number(v));
 });
+for (const [k, name] of PARAMS) {
+  const label = document.createElement("label"), input = document.createElement("input");
+  input.id = `param-${k}`;
+  input.type = "range";
+  input.step = k === "h" ? "0.01" : "1";
+  label.append(`${name} `, input);
+  $("joinLeft").parentElement!.before(label);
+  input.addEventListener("input", () => {
+    const i = state.selected;
+    if (i === null) return; // eben getippt: der Buchstabe gehört zum alten Text
+    state.pins.letters[i] = { ...state.pins.letters[i], [k]: Number(input.value) };
+    update();
+  });
+  input.addEventListener("change", commit);
+}
 
 $("text").addEventListener("input", () => {
   state.text = $("text").value.normalize("NFC"); // „Ä“ als A + Trema (NFD) würde sonst zerfallen
   state.pins = { letters: {}, joins: {} }; // Positionen verschieben sich beim Tippen
   state.selected = null;
   state.variant = 0;
+  // enger Wortabstand der Vorlage gilt nur für das Original, nicht für eigenen Text
+  if (state.overlay && state.style.wordGap === dieFlaeche.styleValues.wordGap) state.style = { ...state.style, wordGap: FLAECHE_1902.wordGap };
   state.overlay = null;
   state.showOverlay = false;
   clearTimeout(typing);
   typing = setTimeout(flush, 200) as unknown as number;
+  $("undo").disabled = false; // auch die wartende Eingabe lässt sich zurücknehmen
 });
 
 $("aspect").addEventListener("input", () => {
   state.aspect = ASPECTS[Number($("aspect").value)] ?? null;
-  $("aspectName").textContent = aspectName(state.aspect);
+  renderAspect();
   update();
 });
 $("aspect").addEventListener("change", commit);
@@ -384,12 +450,17 @@ $("resetLetter").addEventListener("click", () => {
   commit();
 });
 
+// getippter Text wird erst ein Schritt, dann geht Rückgängig genau einen zurück
+const undo = () => (flush(), restore(past, future));
+const redo = () => (flush(), restore(future, past));
+$("undo").addEventListener("click", undo);
+$("redo").addEventListener("click", redo);
+
 window.addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
     e.preventDefault();
-    flush(); // getippter Text wird erst ein Schritt, dann geht Rückgängig genau einen zurück
-    if (e.shiftKey) restore(future, past);
-    else restore(past, future);
+    if (e.shiftKey) redo();
+    else undo();
     return;
   }
   if ((e.target as Element).closest?.("input, select, textarea")) return; // Regler und Felder behalten ihre Pfeiltasten
@@ -434,12 +505,19 @@ $("preset").addEventListener("change", () => {
   sel.value = "";
   if (p) usePreset(p);
 });
+/** Vorlage merken und das Ergebnis als Meldung zurückgeben; null = abgebrochen, weil der Name schon vergeben ist. */
+function storePreset(p: Preset): string | null {
+  if (userPresets.some((q) => q.name === p.name) && !confirm(`Vorlage „${p.name}“ gibt es schon. Ersetzen?`)) return null;
+  userPresets = [...userPresets.filter((q) => q.name !== p.name), p];
+  renderPresets();
+  return save(PRESETS, userPresets) ? `Vorlage „${p.name}“ gespeichert` : "Konnte nicht gespeichert werden";
+}
 $("savePreset").addEventListener("click", () => {
+  flush(); // sonst überschriebe das spätere Neusetzen die Meldung
   const name = prompt("Name der Vorlage", state.text)?.trim();
   if (!name) return;
-  userPresets = [...userPresets.filter((p) => p.name !== name), toPreset(name)];
-  save(PRESETS, userPresets);
-  renderPresets();
+  const message = storePreset(toPreset(name));
+  if (message) $("status").textContent = message;
 });
 $("exportPreset").addEventListener("click", () =>
   download(`${slug(state.text)}.json`, new Blob([JSON.stringify(toPreset(state.text), null, 2)], { type: "application/json" })),
@@ -450,10 +528,10 @@ $("importPreset").addEventListener("change", async () => {
   try {
     const p = cleanPreset(JSON.parse(await file.text()), OVERLAY_KEYS);
     if (!p) throw new Error("Format");
-    userPresets = [...userPresets.filter((q) => q.name !== p.name), p];
-    save(PRESETS, userPresets);
-    renderPresets();
+    const message = storePreset(p);
+    if (!message) return;
     usePreset(p);
+    $("status").textContent = [message, $("status").textContent].filter(Boolean).join(" · "); // Hinweise der Engine behalten
   } catch {
     $("status").textContent = "Vorlage ungültig – ignoriert";
   } finally {
